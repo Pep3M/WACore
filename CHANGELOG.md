@@ -7,6 +7,20 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.2] — 2026-12-01
+
+### Fixed
+- **La línea ya no se cae por anunciar una versión de WhatsApp Web caducada.** La versión salía de
+  `fetchLatestBaileysVersion()` (un JSON del repositorio de Baileys que va por detrás) y solo se
+  resolvía al arrancar: un proceso con semanas encendido seguía anunciando la de su arranque hasta
+  que WhatsApp la rechazó con 405. Ahora se usa la que sirve `web.whatsapp.com`
+  (`fetchLatestWaWebVersion()`), se vuelve a consultar antes de conectar cuando tiene más de 6 h y
+  tras cada 405, y nunca se baja a una más vieja si WhatsApp Web no contesta.
+- **Un 405 ya no se toma por otro cliente.** Tiene su propio motivo, `clientOutdated`: reintenta con
+  calma sin rendirse, no gasta rondas de QR (antes «Nuevo QR» se rendía en segundos sin enseñar un
+  código) y el log dice «WhatsApp rechazó la versión… (405)» con la versión, en vez de «Otro cliente
+  tiene esta sesión de WhatsApp». Si la rechazada es la fijada en `WA_WEB_VERSION`, deja de usarse.
+
 ## [1.6.1] — 2026-10-22
 
 ### Security

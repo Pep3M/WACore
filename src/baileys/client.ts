@@ -1,6 +1,7 @@
 import {
   makeWASocket,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   DisconnectReason,
   useMultiFileAuthState,
   isLidUser,
@@ -125,6 +126,23 @@ const CONEXION_ESTABLE_MS = 30_000;
 /** Reemplazos seguidos tras los que se deja de pelear por la sesión. */
 const MAX_REEMPLAZOS = 3;
 
+/**
+ * Cada cuánto se vuelve a preguntar la versión de WhatsApp Web antes de conectar.
+ *
+ * WhatsApp Web publica varias veces por semana y deja de aceptar las viejas al cabo de unas
+ * semanas: seis horas sobra para no quedarse atrás sin consultarla en cada reconexión.
+ */
+const VERSION_TTL_MS = 6 * 60 * 60 * 1000;
+
+/** Compara dos versiones `x.y.z` de WhatsApp Web: negativo si `a` es más vieja. */
+export function compareWaVersions(a: readonly number[], b: readonly number[]): number {
+  for (let i = 0; i < 3; i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
 export async function createBaileysClient(
   config: EnvConfig,
   eventBus: EventBus,
@@ -144,14 +162,22 @@ export async function createBaileysClient(
    * Versión de WhatsApp Web que se anuncia al conectar.
    *
    * Baileys trae una fija en su propio paquete, y WhatsApp **rechaza las versiones
-   * caducadas**: el socket se abre y se cierra al instante con connectionReplaced (405),
-   * sin llegar a emitir el QR, así que la sesión nunca se puede vincular. Con la librería
-   * publicada hace meses eso pasa sin más aviso que ese bucle.
+   * caducadas**: el socket se abre y se cierra al instante con un 405, sin llegar a emitir el
+   * QR, así que ni la sesión emparejada reconecta ni una nueva se puede vincular.
    *
-   * Se resuelve la última al arrancar. Si no se puede consultar, se deja que Baileys use la
-   * suya: mejor intentarlo que no arrancar.
+   * Pasó en producción (2026-12-01): `fetchLatestBaileysVersion()` lee un JSON del repositorio
+   * de Baileys que no se actualiza, y la versión solo se resolvía al arrancar. Un proceso que
+   * llevaba cuatro semanas encendido seguía anunciando la de su arranque hasta que WhatsApp la
+   * dejó de aceptar, y la línea se cayó de noche sin forma de volver a emparejarla.
+   *
+   * Por eso ahora se pregunta a WhatsApp Web (`sw.js`, lo que de verdad sirve hoy), se vuelve a
+   * resolver antes de cada conexión cuando la guardada tiene más de `VERSION_TTL_MS`, y un 405
+   * fuerza a buscarla otra vez. Si no se puede consultar nada, se usa la última conocida.
    */
   let waVersion: [number, number, number] | undefined;
+  let waVersionAt = 0;
+  /** La `WA_WEB_VERSION` fijada a mano ya la rechazó WhatsApp: dejar de usarla. */
+  let pinCaducada = false;
 
   // ─── Volcado de histórico ──────────────────────────────────────────────────
   //
@@ -241,30 +267,81 @@ export async function createBaileysClient(
     }
   }
 
-  async function resolveWaVersion(): Promise<void> {
+  /** Lo que tarda como mucho cada consulta de versión: una red caída no debe frenar la reconexión. */
+  const VERSION_FETCH_TIMEOUT_MS = 10_000;
+
+  function pinnedVersion(): [number, number, number] | undefined {
     const pinned = process.env.WA_WEB_VERSION?.trim();
+    if (!pinned || pinCaducada) return undefined;
 
-    // Fijarla a mano es la salida de emergencia si la que anuncia WhatsApp deja de valer.
+    const parts = pinned.split('.').map((n) => Number.parseInt(n, 10));
+    if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
+      return parts as [number, number, number];
+    }
+
+    logger.warn('WA_WEB_VERSION is not a valid x.y.z version, ignoring', { value: pinned });
+    return undefined;
+  }
+
+  /**
+   * Decide qué versión de WhatsApp Web anunciar en la próxima conexión.
+   *
+   * Orden: la fijada a mano (`WA_WEB_VERSION`, salida de emergencia) mientras WhatsApp no la
+   * rechace; la que sirve WhatsApp Web hoy; la del JSON de Baileys; y si nada responde, la
+   * última conocida o la que trae la librería. Nunca baja de versión: el JSON de Baileys suele
+   * ir por detrás de WhatsApp Web, y cambiar a él solo porque WhatsApp Web no contestó una vez
+   * volvería a anunciar una caducada.
+   *
+   * Sin `force`, no consulta nada si la guardada es reciente (`VERSION_TTL_MS`).
+   */
+  async function resolveWaVersion(opts: { force?: boolean } = {}): Promise<void> {
+    const pinned = pinnedVersion();
     if (pinned) {
-      const parts = pinned.split('.').map((n) => Number.parseInt(n, 10));
+      if (waVersion?.join('.') !== pinned.join('.')) {
+        logger.info('Using pinned WhatsApp Web version', { version: pinned.join('.') });
+      }
+      waVersion = pinned;
+      waVersionAt = Date.now();
+      return;
+    }
 
-      if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
-        waVersion = parts as [number, number, number];
-        logger.info('Using pinned WhatsApp Web version', { version: waVersion.join('.') });
+    if (!opts.force && waVersion && Date.now() - waVersionAt < VERSION_TTL_MS) return;
+
+    const anterior = waVersion?.join('.');
+    const adoptar = (version: number[], source: string) => {
+      const candidata = version as [number, number, number];
+      if (waVersion && compareWaVersions(candidata, waVersion) < 0) return false;
+      waVersion = candidata;
+      waVersionAt = Date.now();
+      if (waVersion.join('.') !== anterior) {
+        logger.info('Resolved WhatsApp Web version', { version: waVersion.join('.'), source, previous: anterior });
+      }
+      return true;
+    };
+
+    try {
+      const live = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(VERSION_FETCH_TIMEOUT_MS) });
+      // Si no encuentra la revisión, devuelve la de la librería con `isLatest: false` en vez de fallar.
+      if (live.isLatest && !live.error) {
+        if (!adoptar(live.version, 'web.whatsapp.com')) waVersionAt = Date.now();
         return;
       }
-
-      logger.warn('WA_WEB_VERSION is not a valid x.y.z version, ignoring', { value: pinned });
+      logger.warn('WhatsApp Web did not report its version', { error: String((live.error as { message?: string })?.message ?? live.error) });
+    } catch (err) {
+      logger.warn('Could not read the WhatsApp Web version', { error: String(err) });
     }
 
     try {
-      const { version, isLatest } = await fetchLatestBaileysVersion();
-      waVersion = version as [number, number, number];
-      logger.info('Resolved WhatsApp Web version', { version: waVersion.join('.'), isLatest });
+      const { version } = await fetchLatestBaileysVersion({ signal: AbortSignal.timeout(VERSION_FETCH_TIMEOUT_MS) });
+      if (adoptar(version, 'baileys')) return;
     } catch (err) {
-      logger.warn('Could not resolve the WhatsApp Web version, using the bundled one', {
-        error: String(err),
-      });
+      logger.warn('Could not read the Baileys WhatsApp Web version', { error: String(err) });
+    }
+
+    // Sin respuesta útil: se sigue con la conocida (o la de la librería) y se reintenta en la
+    // próxima conexión, sin esperar al TTL.
+    if (!waVersion) {
+      logger.warn('Using the WhatsApp Web version bundled with Baileys');
     }
   }
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -599,11 +676,31 @@ export async function createBaileysClient(
           vecesReemplazada = 0;
         }
 
+        // WhatsApp rechazó la versión que anunciamos. Se avisa en `error` —es lo único que se ve
+        // con `LOG_LEVEL=error`— con la versión, para que no se confunda con otro cliente, y la
+        // siguiente conexión busca otra. Si la rechazada es la fijada a mano, deja de usarse.
+        if (reason === 'clientOutdated') {
+          const rechazada = waVersion?.join('.') ?? 'bundled';
+          if (pinnedVersion() && process.env.WA_WEB_VERSION?.trim() === rechazada) {
+            pinCaducada = true;
+            logger.error('WhatsApp rechazó la versión fijada en WA_WEB_VERSION; se ignora y se usa la de WhatsApp Web. Quitarla del entorno', {
+              version: rechazada,
+            });
+          } else {
+            logger.error('WhatsApp rechazó la versión de WhatsApp Web anunciada (405); se busca la actual', {
+              version: rechazada,
+            });
+          }
+        }
+
         // Una sesión que nunca llegó a emparejarse no reintenta indefinidamente. Agotadas sus
         // rondas se queda quieta y en `disconnected`, que es lo que hace que el consumidor ofrezca
         // «Nuevo QR» en lugar de enseñar un código muerto. Volver a intentarlo es una decisión
         // de quien la use, no del proceso.
-        if (!estaEmparejada()) {
+        //
+        // Un 405 no cuenta como ronda: no llegó a enseñarse ningún QR. Contarlo dejaba a «Nuevo QR»
+        // rindiéndose en segundos sin haber podido mostrar un código.
+        if (!estaEmparejada() && reason !== 'clientOutdated') {
           rondasDeQrSinEmparejar++;
 
           if (rondasDeQrSinEmparejar >= Math.max(1, config.qrMaxRounds ?? 3)) {
@@ -629,6 +726,10 @@ export async function createBaileysClient(
 
         reconnectTimer = setTimeout(async () => {
           logger.info('Reconnecting...', { attempt: reconnection.getAttempt(), delay });
+          await resolveWaVersion({ force: reason === 'clientOutdated' });
+          // Mientras se consultaba la versión pudieron pararla o reconectarla por `connect()`:
+          // un segundo socket con las mismas credenciales echaría al primero.
+          if (isStopping || socket) return;
           socket = buildSocket();
         }, delay);
       }
@@ -955,6 +1056,12 @@ export async function createBaileysClient(
       }
       if (reconnectTimer) clearTimeout(reconnectTimer);
       descartarCredencialesMuertas();
+      // Conectar a mano es lo que se hace cuando la línea lleva rato caída: es justo cuando la
+      // versión guardada puede haber caducado.
+      const antes = socket;
+      await resolveWaVersion();
+      // Si durante la consulta el temporizador de reconexión ya abrió uno, no se abre otro.
+      if (socket && socket !== antes) return;
       socket = buildSocket();
     },
 
@@ -1110,7 +1217,10 @@ function mapDisconnectReason(statusCode?: number): import('../types').Disconnect
   switch (statusCode) {
     case 401: return 'loggedOut';
     case 403: return 'forbidden';
-    case 405: return 'connectionReplaced';
+    // 405 no es «otro cliente»: llega con credenciales nuevas, sin nadie más en la sesión. Es
+    // WhatsApp rechazando la versión anunciada. Tomarlo por un reemplazo hacía que la línea se
+    // rindiera con «Otro cliente tiene esta sesión» y mandaba a buscar a un culpable que no existe.
+    case 405: return 'clientOutdated';
     case 408: return 'timedOut';
     case 411: return 'multidevice';
     case 440: return 'connectionReplaced';

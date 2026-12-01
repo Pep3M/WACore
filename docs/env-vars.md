@@ -23,6 +23,7 @@
 | Variable | Default | Descripción |
 |---|---|---|
 | `LOG_LEVEL` | `info` | Nivel de log: `debug`, `info`, `warn`, `error`. |
+| `WA_WEB_VERSION` | — | Versión de WhatsApp Web que se anuncia (`x.y.z`), solo como salida de emergencia. Sin ella se usa la que sirve `web.whatsapp.com`, que se vuelve a consultar cada 6 h y tras cada 405. Si WhatsApp rechaza la fijada, se ignora y se avisa en el log. |
 
 ## Sesión (session store)
 

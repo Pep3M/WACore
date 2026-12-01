@@ -77,12 +77,16 @@ function createMockSocketFactory() {
   });
 }
 
+/** Lo que contesta `web.whatsapp.com` en las pruebas; cada una lo cambia a su gusto. */
+let versionDeWhatsAppWeb: { version: number[]; isLatest: boolean } = { version: [2, 3000, 1], isLatest: true };
+
 mock.module('baileys', () => ({
   makeWASocket: createMockSocketFactory(),
   // El cliente la llama al arrancar para resolver la versión de WhatsApp Web. Sin ella en el
   // doble, bun no encuentra la exportación y **aborta el fichero entero** antes de la primera
   // prueba, con un SyntaxError que no señala a este sitio.
   fetchLatestBaileysVersion: async () => ({ version: [2, 3000, 0], isLatest: true }),
+  fetchLatestWaWebVersion: async () => versionDeWhatsAppWeb,
   DisconnectReason: {},
   useMultiFileAuthState: async () => ({ state: {}, saveCreds: async () => {} }),
   isLidUser: (jid?: string) => !!jid?.endsWith('@lid'),
@@ -977,5 +981,228 @@ describe('rearranque de una sesión cerrada por WhatsApp', () => {
       globalThis.setInterval = setOriginal;
       globalThis.clearInterval = clearOriginal;
     }
+  });
+});
+
+/**
+ * Un 405 es WhatsApp rechazando la versión de WhatsApp Web que anunciamos, no otro cliente.
+ *
+ * Producción (2026-12-01): un WACore con cuatro semanas encendido seguía anunciando la versión que
+ * resolvió al arrancar. WhatsApp la dejó de aceptar, cada conexión se cerraba con 405, y como el 405
+ * se leía como «connectionReplaced» la línea se rindió con «Otro cliente tiene esta sesión». Ni
+ * borrando la sesión salía un QR nuevo: también se rendía al tercer 405.
+ */
+describe('Baileys — un 405 busca la versión actual de WhatsApp Web', () => {
+  const rechazada = {
+    connection: 'close',
+    lastDisconnect: { error: { output: { statusCode: 405 } } },
+  };
+
+  function almacenEmparejado(): SessionStore {
+    const datos = {
+      creds: { registered: true, me: { id: '34600000000:1@s.whatsapp.net' } },
+      keys: {},
+    };
+    return {
+      save: mock(async () => {}),
+      load: mock(async () => datos),
+      delete: mock(async () => {}),
+      exists: mock(async () => true),
+      backup: mock(async () => {}),
+    } as unknown as SessionStore;
+  }
+
+  /** Captura los `setTimeout` del cliente para lanzar la reconexión sin esperarla. */
+  function capturarTemporizadores() {
+    const original = globalThis.setTimeout;
+    const pendientes: Array<() => unknown> = [];
+    globalThis.setTimeout = ((fn: () => unknown) => {
+      pendientes.push(fn);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }) as unknown as typeof globalThis.setTimeout;
+    return {
+      async ejecutar() {
+        const fn = pendientes.pop();
+        expect(fn).toBeDefined();
+        await fn!();
+      },
+      restaurar() {
+        globalThis.setTimeout = original;
+      },
+    };
+  }
+
+  function capturarErrores() {
+    const errores: string[] = [];
+    const original = logger.error.bind(logger);
+    (logger as { error: (m: string, c?: Record<string, unknown>) => void }).error = (m, c) => {
+      errores.push(m);
+      original(m, c);
+    };
+    return {
+      errores,
+      restaurar() {
+        (logger as { error: typeof original }).error = original;
+      },
+    };
+  }
+
+  afterEach(() => {
+    resetSocketHandlers();
+    versionDeWhatsAppWeb = { version: [2, 3000, 1], isLatest: true };
+    delete process.env.WA_WEB_VERSION;
+  });
+
+  it('anuncia la versión que sirve WhatsApp Web', async () => {
+    const { createBaileysClient } = await import('../baileys/client');
+    const { createAuthProvider } = await import('../baileys/auth');
+
+    versionDeWhatsAppWeb = { version: [2, 3000, 7], isLatest: true };
+    const bus = createEventBus();
+    const store = almacenEmparejado();
+    const client = await createBaileysClient(testConfig, bus, await createAuthProvider(store, logger), store, logger);
+    await client.start();
+
+    expect(opcionesDelSocket.version).toEqual([2, 3000, 7]);
+
+    await client.stop();
+  });
+
+  it('varios 405 seguidos no se toman por otro cliente ni tumban la línea', async () => {
+    const { createBaileysClient } = await import('../baileys/client');
+    const { createAuthProvider } = await import('../baileys/auth');
+
+    const bus = createEventBus();
+    const store = almacenEmparejado();
+    const client = await createBaileysClient(testConfig, bus, await createAuthProvider(store, logger), store, logger);
+    await client.start();
+
+    const estados: string[] = [];
+    bus.on('connection.update', (u: any) => { estados.push(u.status); });
+    const log = capturarErrores();
+    const timers = capturarTemporizadores();
+
+    try {
+      for (let i = 0; i < 4; i++) {
+        simulateBaileysEvent('connection.update', { connection: 'open' });
+        simulateBaileysEvent('connection.update', rechazada);
+      }
+    } finally {
+      timers.restaurar();
+      log.restaurar();
+    }
+
+    expect(estados.at(-1)).toBe('connecting');
+    expect(log.errores.some((m) => m.includes('Otro cliente'))).toBe(false);
+    expect(log.errores.some((m) => m.includes('405'))).toBe(true);
+
+    await client.stop();
+  });
+
+  it('tras un 405 reconecta con la versión nueva de WhatsApp Web, aunque la guardada sea reciente', async () => {
+    const { createBaileysClient } = await import('../baileys/client');
+    const { createAuthProvider } = await import('../baileys/auth');
+
+    const bus = createEventBus();
+    const store = almacenEmparejado();
+    const client = await createBaileysClient(testConfig, bus, await createAuthProvider(store, logger), store, logger);
+    await client.start();
+    expect(opcionesDelSocket.version).toEqual([2, 3000, 1]);
+
+    versionDeWhatsAppWeb = { version: [2, 3000, 9], isLatest: true };
+    const timers = capturarTemporizadores();
+    try {
+      simulateBaileysEvent('connection.update', rechazada);
+      await timers.ejecutar();
+    } finally {
+      timers.restaurar();
+    }
+
+    expect(opcionesDelSocket.version).toEqual([2, 3000, 9]);
+
+    await client.stop();
+  });
+
+  it('una WA_WEB_VERSION que WhatsApp rechaza deja de usarse', async () => {
+    const { createBaileysClient } = await import('../baileys/client');
+    const { createAuthProvider } = await import('../baileys/auth');
+
+    process.env.WA_WEB_VERSION = '2.3000.0';
+    const bus = createEventBus();
+    const store = almacenEmparejado();
+    const client = await createBaileysClient(testConfig, bus, await createAuthProvider(store, logger), store, logger);
+    await client.start();
+    expect(opcionesDelSocket.version).toEqual([2, 3000, 0]);
+
+    const log = capturarErrores();
+    const timers = capturarTemporizadores();
+    try {
+      simulateBaileysEvent('connection.update', rechazada);
+      await timers.ejecutar();
+    } finally {
+      timers.restaurar();
+      log.restaurar();
+    }
+
+    expect(opcionesDelSocket.version).toEqual([2, 3000, 1]);
+    expect(log.errores.some((m) => m.includes('WA_WEB_VERSION'))).toBe(true);
+
+    await client.stop();
+  });
+
+  it('no baja a una versión más vieja si WhatsApp Web no contesta', async () => {
+    const { createBaileysClient } = await import('../baileys/client');
+    const { createAuthProvider } = await import('../baileys/auth');
+
+    versionDeWhatsAppWeb = { version: [2, 3000, 9], isLatest: true };
+    const bus = createEventBus();
+    const store = almacenEmparejado();
+    const client = await createBaileysClient(testConfig, bus, await createAuthProvider(store, logger), store, logger);
+    await client.start();
+
+    // WhatsApp Web deja de contestar; el JSON de Baileys trae la [2, 3000, 0] del doble.
+    versionDeWhatsAppWeb = { version: [2, 3000, 0], isLatest: false };
+    const timers = capturarTemporizadores();
+    try {
+      simulateBaileysEvent('connection.update', rechazada);
+      await timers.ejecutar();
+    } finally {
+      timers.restaurar();
+    }
+
+    expect(opcionesDelSocket.version).toEqual([2, 3000, 9]);
+
+    await client.stop();
+  });
+
+  it('sin emparejar, un 405 no gasta las rondas de QR', async () => {
+    const { createBaileysClient } = await import('../baileys/client');
+    const { createAuthProvider } = await import('../baileys/auth');
+
+    const cfg = { ...testConfig, qrMaxRounds: 1 };
+    const bus = createEventBus();
+    const store = createMockSessionStore();
+    const client = await createBaileysClient(cfg, bus, await createAuthProvider(store, logger), store, logger);
+    await client.start();
+
+    const estados: string[] = [];
+    bus.on('connection.update', (u: any) => { estados.push(u.status); });
+    const timers = capturarTemporizadores();
+    try {
+      simulateBaileysEvent('connection.update', rechazada);
+    } finally {
+      timers.restaurar();
+    }
+
+    expect(estados.at(-1)).toBe('connecting');
+
+    await client.stop();
+  });
+
+  it('compara versiones de WhatsApp Web', async () => {
+    const { compareWaVersions } = await import('../baileys/client');
+    expect(compareWaVersions([2, 3000, 1056633114], [2, 3000, 1043857760])).toBeGreaterThan(0);
+    expect(compareWaVersions([2, 2999, 9], [2, 3000, 0])).toBeLessThan(0);
+    expect(compareWaVersions([2, 3000, 5], [2, 3000, 5])).toBe(0);
   });
 });

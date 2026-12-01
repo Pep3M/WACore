@@ -403,6 +403,8 @@ export interface HealthStatus {
 
 export type DisconnectReason =
   | 'connectionReplaced'
+  /** 405: WhatsApp rechaza la versión de WhatsApp Web que anunciamos. No es otro cliente. */
+  | 'clientOutdated'
   | 'timedOut'
   | 'loggedOut'
   | 'unavailableService'

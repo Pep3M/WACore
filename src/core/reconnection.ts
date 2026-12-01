@@ -31,6 +31,9 @@ const BACKOFF_STRATEGIES: Record<string, ReconnectStrategy | undefined> = {
   // Caídas de red y de servicio: **nunca** son definitivas. Las credenciales siguen siendo
   // válidas y lo único que pasa es que ahora mismo no hay camino hasta WhatsApp.
   connectionReplaced: { initialDelay: 1000, maxDelay: 5000, factor: 2, maxAttempts: 10, giveUp: false },
+  // WhatsApp rechaza la versión anunciada. Se resuelve otra antes de cada intento, y si la nueva
+  // tampoco vale, la siguiente publicación de WhatsApp Web la arregla sola: rendirse no ayuda.
+  clientOutdated:    { initialDelay: 2000, maxDelay: 60000, factor: 2, maxAttempts: 8, giveUp: false },
   timedOut:          { initialDelay: 1000, maxDelay: 30000, factor: 2, maxAttempts: 15, giveUp: false },
   unavailableService:{ initialDelay: 5000, maxDelay: 120000, factor: 2, maxAttempts: 20, giveUp: false },
   restartRequired:   { initialDelay: 500, maxDelay: 5000, factor: 1.5, maxAttempts: 20, giveUp: false },

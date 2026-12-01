@@ -76,6 +76,7 @@ function createMockSocketFactory() {
 mock.module('baileys', () => ({
   makeWASocket: createMockSocketFactory(),
   fetchLatestBaileysVersion: async () => ({ version: [2, 3000, 0], isLatest: true }),
+  fetchLatestWaWebVersion: async () => ({ version: [2, 3000, 1], isLatest: true }),
   DisconnectReason: {},
   useMultiFileAuthState: async () => ({ state: {}, saveCreds: async () => {} }),
   isLidUser: (jid?: string) => !!jid?.endsWith('@lid'),

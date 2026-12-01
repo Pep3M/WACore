@@ -68,6 +68,15 @@ describe('ReconnectionManager', () => {
     expect(otro.shouldReconnect('timedOut')).toBe(true);
   });
 
+  // Un 405 es una versión de WhatsApp Web caducada: la siguiente que se resuelva puede valer, y si
+  // no, la próxima publicación de WhatsApp Web. Insistir con calma, nunca rendirse.
+  it('never gives up when WhatsApp rejects the announced version', () => {
+    const rm = createReconnectionManager(createEventBus(), logger);
+    for (let i = 0; i < 500; i++) rm.recordFailure('clientOutdated');
+    expect(rm.shouldReconnect('clientOutdated')).toBe(true);
+    expect(rm.isExhausted('clientOutdated')).toBe(true);
+  });
+
   // La regresión exacta del incidente: `getaddrinfo ENOTFOUND web.whatsapp.com` llega como 408,
   // que Baileys mapea a `timedOut`. Quince fallos seguidos no pueden ser el final del camino.
   it('survives the outage that killed a line: 15 consecutive timedOut', () => {
