@@ -74,6 +74,16 @@ export function normalizeMessage(raw: any, opts: NormalizeOptions = {}): Normali
     if (ack !== null) normalized.ack = ack;
   }
 
+  if (normalized.isGroup) {
+    normalized.sender = fromMe ? null : extractSender(fuente.key ?? {});
+    const mentions = extractContext(fuente)?.mentionedJid;
+    normalized.mentions = Array.isArray(mentions) ? mentions.map(String) : [];
+    normalized.addressedToMe = !fromMe && mencionaALaLinea(raw._me, [
+      ...normalized.mentions,
+      extractContext(fuente)?.participant,
+    ]);
+  }
+
   if (esEdicion) normalized.isEdit = true;
 
   const reenvio = extractForwarding(fuente);
@@ -438,8 +448,37 @@ function extractForwarding(raw: any): { score: number } | null {
   return null;
 }
 
+/** El `contextInfo` cuelga del contenido, sea texto, foto, nota de voz o cualquier otro. */
+function extractContext(raw: any): any {
+  for (const content of Object.values(raw.message ?? {})) {
+    const context = (content as any)?.contextInfo;
+    if (context) return context;
+  }
+  return null;
+}
+
+/** Quién escribe en un grupo: su teléfono si WhatsApp lo da, y si no su LID. */
+function extractSender(key: any): string | null {
+  const candidatos = [key.participantAlt, key.participant].filter(
+    (jid): jid is string => typeof jid === 'string' && jid !== '',
+  );
+  const jid = candidatos.find(jid => jid.endsWith('@s.whatsapp.net')) ?? candidatos[0];
+  return jid ? sinDispositivo(jid) : null;
+}
+
+/** `5215…:12@s.whatsapp.net` y `5215…@s.whatsapp.net` son la misma cuenta. */
+function sinDispositivo(jid: string): string {
+  return jid.replace(/:\d+(?=@)/, '');
+}
+
+function mencionaALaLinea(propios: unknown, jids: unknown[]): boolean {
+  if (!Array.isArray(propios)) return false;
+  const yo = new Set(propios.map(jid => sinDispositivo(String(jid))));
+  return jids.some(jid => typeof jid === 'string' && yo.has(sinDispositivo(jid)));
+}
+
 function extractQuoted(raw: any): NormalizedMessage['quotedMessage'] {
-  const context = raw.message?.extendedTextMessage?.contextInfo;
+  const context = extractContext(raw);
   if (!context?.quotedMessage) return null;
   return {
     id: context.stanzaId ?? '',

@@ -65,6 +65,7 @@ Raw `WAMessage` cacheados por sesión para `POST /api/forward` (necesarios porqu
 | Variable | Default | Descripción |
 |---|---|---|
 | `MEDIA_DIR` | `/data/media` | Directorio donde se almacenan los archivos multimedia descargados. |
+| `WACORE_COMMANDS` | `true` | Responder a `!ping` y `!help` de cualquiera. Con `false`, la línea nunca escribe por su cuenta. |
 | `MEDIA_AUTO_DOWNLOAD` | `true` | Descargar automáticamente los medios entrantes (imagen, video, audio, documento). |
 | `MEDIA_BASE_URL` | `http://localhost:9878` | URL base para generar enlaces de descarga de media (usado en respuestas de API). |
 

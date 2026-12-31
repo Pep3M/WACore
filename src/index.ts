@@ -152,7 +152,7 @@ async function main(): Promise<void> {
     },
   });
 
-  commandRegistry.start();
+  if (config.commandsEnabled !== false) commandRegistry.start();
 
   // ─── Start media downloader ──────────────────────────────────
   mediaDownloader.start();

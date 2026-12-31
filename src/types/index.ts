@@ -86,6 +86,8 @@ export interface EnvConfig {
    * mismo envió antes de recibirlo, o se duplicarían las conversaciones.
    */
   publishFromMe?: boolean;
+  /** Responder a `!ping` y `!help`. Apagado, la línea nunca escribe por su cuenta. */
+  commandsEnabled?: boolean;
   /** Permite enviar botones y listas nativas. Ver la nota de `config.ts`: no es gratis. */
   interactiveMessages?: boolean;
   /** Cuelga solo las llamadas entrantes. El registro se guarda igual. */
@@ -157,6 +159,12 @@ export interface NormalizedMessage {
   fromMe?: boolean;
   /** Solo en los mensajes propios: quién lo escribió. Ver {@link MessageOrigin}. */
   origin?: MessageOrigin;
+  /** Solo en grupos: quién lo escribió. Es un LID si WhatsApp no da su teléfono. */
+  sender?: string | null;
+  /** Solo en grupos: a quién menciona, con los JID tal como llegan. */
+  mentions?: string[];
+  /** Solo en grupos: menciona a esta línea o cita un mensaje suyo. */
+  addressedToMe?: boolean;
   /** Solo en los mensajes propios: acuse que ya traía WhatsApp (0-5). */
   ack?: number;
   /**

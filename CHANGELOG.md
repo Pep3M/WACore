@@ -7,6 +7,21 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased]
+
+## [1.7.0] — 2026-12-31
+
+### Added
+- **En los grupos se sabe quién escribe y a quién se dirige.** Los mensajes de grupo llevan `sender`
+  (teléfono si WhatsApp lo da; si no, LID), `mentions` y `addressedToMe`, que es `true` cuando
+  mencionan a la línea o citan un mensaje suyo, por teléfono o por LID.
+- **`WACORE_COMMANDS=false`** apaga las respuestas automáticas a `!ping` y `!help`. Sigue encendido
+  por defecto.
+
+### Fixed
+- `quotedMessage` llega también al citar con una foto, un audio o un documento. Antes solo se leía en
+  los mensajes de texto.
+
 ## [1.6.2] — 2026-12-01
 
 ### Fixed

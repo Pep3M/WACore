@@ -67,6 +67,10 @@ WEBHOOK_EVENTS=message,connection,qr
 > reenvió; desde 5 WhatsApp lo muestra como «Reenviado muchas veces»). En los demás mensajes
 > los dos campos no vienen.
 
+> **Grupos.** Los mensajes de un grupo llevan `data.sender` (quién escribe: su teléfono si WhatsApp
+> lo da, y si no su LID), `data.mentions` (JID mencionados) y `data.addressedToMe`, que es `true`
+> cuando mencionan a la línea o citan un mensaje suyo.
+
 Valores aceptados en `WEBHOOK_EVENTS` (separados por coma):
 
 | Valor | Evento(s) entregado(s) |

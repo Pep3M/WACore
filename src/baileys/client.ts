@@ -100,6 +100,11 @@ function texto(v: unknown): string | null {
   return typeof v === 'string' && v.trim() !== '' ? v.trim() : null;
 }
 
+/** Los dos identificadores de la línea: en un grupo la citan por teléfono o por LID. */
+function identidadPropia(sock: WASocket): string[] {
+  return [sock.user?.id, sock.user?.lid].filter((id): id is string => !!id);
+}
+
 function esLid(jid: unknown): jid is string {
   return typeof jid === 'string' && (jid.endsWith('@lid') || jid.endsWith('@hosted.lid'));
 }
@@ -829,7 +834,7 @@ export async function createBaileysClient(
         }
 
         if (msg.message) {
-          const emitted = Object.assign({}, msg, { key: { ...msg.key, remoteJid: jid } });
+          const emitted = Object.assign({}, msg, { key: { ...msg.key, remoteJid: jid }, _me: identidadPropia(sock) });
           eventBus.emit('message', emitted as any);
         } else {
           logger.info('messages.upsert skipped (no message, likely crypto retry)', { id: msg.key?.id, from: msg.key?.remoteJid, type: (msgEvent as any).type });
@@ -1008,7 +1013,7 @@ export async function createBaileysClient(
         if (!update.message) continue;
         if (key?.fromMe) continue;
         if (esEstado(key.remoteJid)) continue;
-        const msg = { key, ...update } as any;
+        const msg = { key, ...update, _me: identidadPropia(sock) } as any;
         const jid = key.remoteJid;
         if (jid && !jid.includes('@g.us') && !jid.includes('@broadcast') && !jid.endsWith('@newsletter')) {
           anotarRemitente(jid, jid, (update as any).pushName);

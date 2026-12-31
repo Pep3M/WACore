@@ -43,6 +43,7 @@ export function loadConfig(): EnvConfig {
     // Apagado por omisión: se enciende cuando el consumidor sabe distinguir el eco de lo
     // que él mismo envió. Así la imagen es desplegable el día uno.
     publishFromMe: process.env.WACORE_PUBLISH_FROM_ME === 'true',
+    commandsEnabled: process.env.WACORE_COMMANDS !== 'false',
     sentRegistryMax: parseInt(process.env.SENT_REGISTRY_MAX || '10000', 10),
     // Una hora: cubre de sobra el eco inmediato y la repetición que llega tras una
     // reconexión, que es cuando WhatsApp reenvía lo reciente.
