@@ -1,6 +1,6 @@
 {
   "name": "wacore",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "module": "src/index.ts",
   "type": "module",
   "private": true,

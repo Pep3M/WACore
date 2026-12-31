@@ -94,6 +94,9 @@ const COLECCION_AGENDA = 'critical_unblock_low' as const;
 /** Lo más que se espera a que se guarde la agenda tras un resync antes de contestar. */
 const TOPE_ESPERA_AGENDA_MS = 30_000;
 
+/** Lo más que se espera al LID de un chat antes de mandar el «escribiendo…» al teléfono. */
+const TOPE_LID_PRESENCIA_MS = 2_000;
+
 const esperar = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 function texto(v: unknown): string | null {
@@ -388,6 +391,26 @@ export async function createBaileysClient(
     } catch (err) {
       logger.debug('No se pudo traducir un LID a teléfono', { lid, error: String(err) });
       return null;
+    }
+  }
+
+  /**
+   * El chat al que va un «escribiendo…»: el LID si se conoce y, si no, el teléfono.
+   *
+   * WhatsApp direcciona ya los chats por LID. El «escribiendo…» mandado al teléfono lo acepta sin
+   * error, pero al contacto no se le enseña.
+   */
+  async function chatParaPresencia(sock: WASocket, jid: string): Promise<string> {
+    if (!jid.endsWith('@s.whatsapp.net')) return jid;
+    try {
+      const lid = await Promise.race([
+        sock.signalRepository?.lidMapping?.getLIDForPN(jid),
+        esperar(TOPE_LID_PRESENCIA_MS),
+      ]);
+      return esLid(lid) ? jidNormalizedUser(lid) : jid;
+    } catch (err) {
+      logger.warn('No se pudo traducir un teléfono a LID para la presencia', { jid, error: String(err) });
+      return jid;
     }
   }
 
@@ -1093,7 +1116,10 @@ export async function createBaileysClient(
 
     async sendPresenceUpdate(jid: string, type: PresenceType) {
       if (!socket) throw new Error('Socket not initialized');
-      await socket.sendPresenceUpdate(type, jid);
+      const sock = socket;
+      // `available` y `unavailable` son de la línea entera, no de un chat.
+      const deLaLinea = type === 'available' || type === 'unavailable';
+      await sock.sendPresenceUpdate(type, deLaLinea ? jid : await chatParaPresencia(sock, jid));
     },
 
     async presenceSubscribe(jid: string) {

@@ -9,6 +9,13 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.1] — 2026-12-31
+
+### Fixed
+- **El «escribiendo…» se ve en los chats que WhatsApp direcciona por LID.** Se mandaba siempre al
+  teléfono: WhatsApp lo aceptaba, pero el contacto no lo veía. Ahora `composing`, `recording` y
+  `paused` van al LID del contacto cuando se conoce y, si no, al teléfono como antes.
+
 ## [1.7.0] — 2026-12-31
 
 ### Added
