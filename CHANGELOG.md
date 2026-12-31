@@ -9,6 +9,20 @@ y este proyecto adhiere a [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.2] — 2026-12-31
+
+### Security
+- **Baileys 7.3.1** (antes 7.0.0-rc14) y libsignal 7. Corrige, entre otros, un fallo crítico que
+  dejaba a cualquiera cambiar a qué teléfono corresponde un LID (GHSA-gr39-hf76-ppfv), servidores de
+  WhatsApp sin verificar, reenvío de mensajes ajenos y caídas provocadas a distancia. Las sesiones
+  guardadas sirven tal cual: no hay que volver a vincular.
+- libsignal ya no escribe claves de sesión en los logs. Los de versiones anteriores pueden
+  contenerlas: conviene borrarlos.
+
+### Changed
+- Los secretos por mensaje que guarda Baileys ≥ 7.2 (`message-secret`) no se conservan en la sesión,
+  que crecería con cada mensaje. Encuestas y eventos siguen leyéndose con el mensaje original.
+
 ## [1.7.1] — 2026-12-31
 
 ### Fixed

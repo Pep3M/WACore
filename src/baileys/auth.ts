@@ -11,6 +11,15 @@ function reviveBuffers(_key: string, value: unknown): unknown {
   return value;
 }
 
+/**
+ * Tipos de clave que Baileys guarda y aquí no se conservan.
+ *
+ * `message-secret` (Baileys ≥ 7.2) es una entrada por cada mensaje, para siempre, y las claves van
+ * en un solo JSON que se reescribe entero en cada cambio. Sin ellas Baileys pide el original a
+ * `getMessage`, que es como ha funcionado siempre.
+ */
+const CLAVES_SIN_GUARDAR: ReadonlySet<string> = new Set(['message-secret']);
+
 export interface AuthState {
   creds: Record<string, unknown>;
   keys: {
@@ -113,7 +122,9 @@ async function buildState(sessionStore: SessionStore, logger: Logger): Promise<A
 
     async set(data: Record<string, unknown>): Promise<void> {
       const kd = box.keys;
-      for (const [k, v] of Object.entries(data)) {
+      const guardables = Object.entries(data).filter(([k]) => !CLAVES_SIN_GUARDAR.has(k));
+      if (guardables.length === 0) return;
+      for (const [k, v] of guardables) {
         const existing = kd[k];
         if (typeof v === 'object' && v !== null && !Array.isArray(v) && typeof existing === 'object' && existing !== null && !Array.isArray(existing)) {
           Object.assign(existing, v);

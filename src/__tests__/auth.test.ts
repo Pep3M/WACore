@@ -44,6 +44,19 @@ describe('AuthProvider', () => {
     expect(typeof provider.state.keys.set).toBe('function');
   });
 
+  it('no conserva los secretos de cada mensaje, pero sí las demás claves', async () => {
+    const store = createMockStore(false);
+    const { keys } = (await createAuthProvider(store, logger)).state;
+
+    await keys.set({ 'message-secret': { M1: Buffer.from('s') } });
+    expect(store.save).not.toHaveBeenCalled();
+
+    await keys.set({ 'message-secret': { M2: Buffer.from('s') }, session: { 'a_1.0': 'x' } });
+    expect(store.save).toHaveBeenCalled();
+    expect(await keys.get('session', ['a_1.0'])).toEqual({ 'a_1.0': 'x' });
+    expect(await keys.get('message-secret', ['M1', 'M2'])).toEqual({});
+  });
+
   it('coalesces rapid saveCreds calls to at most one follow-up write', async () => {
     // Contrato: mientras un save está en vuelo, los saves siguientes se
     // fusionan en UN único save posterior — nunca se descartan silenciosamente.
